@@ -1,4 +1,4 @@
-# ADR 0001: Monólito modular (modulith)
+# ADR 0001: Monólito modular hexagonal
 
 - **Status:** Aceita
 - **Data:** 2026-11-30
@@ -13,11 +13,15 @@ O sistema é pequeno, tem um único time e uma carga modesta: a agenda de uma cl
 tempo, o núcleo (Agendamento) concentra regras que não podem vazar para o resto do código, e a
 disciplina exige dois processos conversando por mensageria.
 
-A decisão é como dividir o código e os processos.
+A decisão é como dividir o código e os processos, e como isolar o núcleo de cada módulo das
+tecnologias (banco, cache e web).
 
 ## Decisão
 
-Adotar um **monólito modular**:
+Adotar um **monólito modular hexagonal**: um monólito modular no deploy, com cada módulo
+organizado em portas e adaptadores (ports and adapters) por dentro.
+
+**Monólito modular: como o código e os processos se dividem**
 
 1. Um único código-fonte e uma única imagem Docker.
 2. O código é dividido em módulos que espelham os bounded contexts, em `src/modules/`:
@@ -33,6 +37,20 @@ Adotar um **monólito modular**:
    módulo e só o repositório dele a altera.
 6. A mesma imagem roda em dois processos: a **API** (`dist/server.js`) e o **worker** de
    notificações (`dist/worker.js`), que se comunicam por eventos no Redis Pub/Sub.
+
+**Hexagonal: como cada módulo se organiza por dentro**
+
+7. O núcleo de cada módulo (o domínio e o caso de uso no service) não conhece Express, PostgreSQL
+   nem Redis. Ele conversa com o mundo por **portas** (interfaces), e os **adaptadores**
+   implementam essas portas.
+8. Portas que já estão no código: os repositórios (`AgendamentosRepository`,
+   `ProfissionaisRepository`, `UsuariosRepository`), o `CacheStore`, o `PublicadorDeEventos`, o
+   `Notificador` e as portas entre contextos em `portas.ts`.
+9. Adaptadores: os controllers Express na entrada; na saída, os `Pg*` (PostgreSQL), o
+   `RedisCacheStore` e o publicador/assinante de eventos (Redis), o `ServicoDeToken` (JWT) e o
+   `NotificadorSimulado`.
+10. Regra de dependência: os adaptadores dependem do núcleo, nunca o contrário. Trocar o
+    PostgreSQL, o Redis ou a forma de notificar é trocar o adaptador, sem tocar no domínio.
 
 ## Alternativas consideradas
 

@@ -25,12 +25,15 @@ Projeto integrador das disciplinas **Arquitetura de Software**, **Back-end Avan�
 
 ## Arquitetura
 
+A API é um monólito modular hexagonal: um processo só, dividido em módulos por bounded context,
+cada um com o domínio no centro e portas e adaptadores para o banco, o cache e a web.
+
 ![Diagrama de containers](docs/arquitetura/diagramas/c4-containers.png)
 
 | Componente | Tecnologia | Papel |
 |---|---|---|
 | Proxy reverso | Nginx 1.28 | Único ponto de entrada: roteamento, limite de requisições, timeouts e id de rastreamento |
-| API | Node.js 22, Express 5, TypeScript | Monólito modular com os módulos de identidade, profissionais e agendamentos |
+| API | Node.js 22, Express 5, TypeScript | Monólito modular hexagonal com os módulos de identidade, profissionais e agendamentos |
 | Worker | Node.js 22, TypeScript | Assina os eventos de agendamento e notifica o paciente |
 | Banco de dados | PostgreSQL 16 | Fonte de verdade; impede agendamentos sobrepostos |
 | Cache e mensageria | Redis 7 | Cache-aside com TTL e canais Pub/Sub |
@@ -92,7 +95,7 @@ Onde está cada item avaliado.
 | Critério | Entrega | Onde está |
 |---|---|---|
 | **Documentação arquitetural** | Diagramas C4 de contexto e de containers | [docs/arquitetura/c4.md](docs/arquitetura/c4.md) |
-| | Registro de ADRs com as decisões principais | [docs/arquitetura/adr/](docs/arquitetura/adr/README.md), com o [ADR 0001: monólito modular](docs/arquitetura/adr/0001-monolito-modular.md) |
+| | Registro de ADRs com as decisões principais | [docs/arquitetura/adr/](docs/arquitetura/adr/README.md), com o [ADR 0001: monólito modular hexagonal](docs/arquitetura/adr/0001-monolito-modular.md) |
 | | Quality Scenarios | [docs/arquitetura/quality-scenarios.md](docs/arquitetura/quality-scenarios.md) |
 | **Estilos arquiteturais e DDD** | Context map, com domínios e subdomínios | [docs/arquitetura/ddd/context-map.md](docs/arquitetura/ddd/context-map.md) |
 | | Bounded contexts do projeto | [docs/arquitetura/ddd/bounded-contexts.md](docs/arquitetura/ddd/bounded-contexts.md) |

@@ -7,7 +7,7 @@ flowchart TB
         direction TB
         rotulo["<b>Agenda Clínica</b><br/>[Sistema de software]"]
         nginx["<b>Proxy reverso</b><br/>[Container: Nginx 1.28]<br/>Ponto único de entrada: roteamento, limite de<br/>requisições, timeouts e geração do request id"]
-        api["<b>API</b><br/>[Container: Node.js 22, Express 5, TypeScript]<br/>Monólito modular com os módulos Identidade,<br/>Profissionais e Agendamentos. Aplica as regras de<br/>negócio, o cache-aside e publica eventos"]
+        api["<b>API</b><br/>[Container: Node.js 22, Express 5, TypeScript]<br/>Monólito modular hexagonal com os módulos<br/>Identidade, Profissionais e Agendamentos. Aplica<br/>as regras de negócio, o cache-aside e publica eventos"]
         worker["<b>Worker de notificações</b><br/>[Container: Node.js 22, TypeScript]<br/>Assina os eventos de agendamento<br/>e notifica o paciente"]
         banco[("<b>Banco de dados</b><br/>[Container: PostgreSQL 16]<br/>Usuários, profissionais, grades e<br/>agendamentos. Fonte de verdade")]
         redis[("<b>Cache e mensageria</b><br/>[Container: Redis 7]<br/>Cache distribuído com TTL<br/>e canais Pub/Sub")]

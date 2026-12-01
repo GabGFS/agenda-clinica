@@ -5,7 +5,7 @@ o que foi decidido, as alternativas avaliadas e as consequências aceitas.
 
 | ADR | Decisão | Status |
 |---|---|---|
-| [0001](0001-monolito-modular.md) | Monólito modular (modulith) em vez de microsserviços ou monólito em camadas | Aceita |
+| [0001](0001-monolito-modular.md) | Monólito modular hexagonal (ports and adapters) em vez de microsserviços ou monólito em camadas | Aceita |
 | [0002](0002-banco-de-dados-postgresql.md) | PostgreSQL como banco de dados | Aceita |
 | [0003](0003-cache-aside-com-redis.md) | Cache distribuído no Redis com cache-aside, TTL e invalidação explícita | Aceita |
 | [0004](0004-eventos-com-redis-pubsub.md) | Eventos de domínio com Redis Pub/Sub | Aceita |
