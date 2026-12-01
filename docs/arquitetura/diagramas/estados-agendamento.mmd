@@ -1,0 +1,11 @@
+stateDiagram-v2
+    direction LR
+    [*] --> PENDENTE: agendar
+    PENDENTE --> CONFIRMADO: confirmar (clínica)
+    CONFIRMADO --> CONCLUIDO: concluir (clínica, após o início)
+    PENDENTE --> CANCELADO: cancelar
+    CONFIRMADO --> CANCELADO: cancelar
+    PENDENTE --> PENDENTE: remarcar
+    CONFIRMADO --> PENDENTE: remarcar
+    CANCELADO --> [*]
+    CONCLUIDO --> [*]

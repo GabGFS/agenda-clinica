@@ -1,0 +1,36 @@
+# Trecho das métricas expostas pela API (GET api:3000/metrics) e pelo worker (GET worker:3001/metrics)
+# depois de uma execução da demonstração. Formato Prometheus.
+# A API foi reiniciada antes desta execução; os contadores do worker acumulam as execuções anteriores.
+
+## API
+cache_operacoes_total{recurso="profissionais",resultado="hit",servico="api"} 3
+cache_operacoes_total{recurso="profissionais",resultado="invalidado",servico="api"} 3
+cache_operacoes_total{recurso="disponibilidade",resultado="invalidado",servico="api"} 6
+cache_operacoes_total{recurso="profissionais",resultado="miss",servico="api"} 2
+cache_operacoes_total{recurso="profissionais",resultado="gravado",servico="api"} 2
+cache_operacoes_total{recurso="disponibilidade",resultado="miss",servico="api"} 4
+cache_operacoes_total{recurso="disponibilidade",resultado="gravado",servico="api"} 4
+cache_operacoes_total{recurso="disponibilidade",resultado="hit",servico="api"} 1
+circuit_breaker_estado{nome="redis-cache",servico="api"} 0
+eventos_publicados_total{tipo="agendamento.criado",resultado="ok",servico="api"} 1
+eventos_publicados_total{tipo="agendamento.confirmado",resultado="ok",servico="api"} 1
+eventos_publicados_total{tipo="agendamento.remarcado",resultado="ok",servico="api"} 1
+eventos_publicados_total{tipo="agendamento.cancelado",resultado="ok",servico="api"} 1
+http_requisicao_duracao_segundos_sum{servico="api",metodo="GET",rota="/api/v1/profissionais/:id/disponibilidade",status="200"} 0.038402268999999996
+http_requisicao_duracao_segundos_count{servico="api",metodo="GET",rota="/api/v1/profissionais/:id/disponibilidade",status="200"} 5
+http_requisicao_duracao_segundos_sum{servico="api",metodo="POST",rota="/api/v1/agendamentos/",status="201"} 0.009364385
+http_requisicao_duracao_segundos_count{servico="api",metodo="POST",rota="/api/v1/agendamentos/",status="201"} 1
+
+## Worker
+eventos_consumidos_total{tipo="agendamento.criado",resultado="ok",servico="worker"} 2
+eventos_consumidos_total{tipo="agendamento.confirmado",resultado="ok",servico="worker"} 2
+eventos_consumidos_total{tipo="agendamento.remarcado",resultado="ok",servico="worker"} 2
+eventos_consumidos_total{tipo="agendamento.cancelado",resultado="ok",servico="worker"} 3
+evento_latencia_entrega_segundos_sum{servico="worker",tipo="agendamento.criado"} 0.006
+evento_latencia_entrega_segundos_count{servico="worker",tipo="agendamento.criado"} 2
+evento_latencia_entrega_segundos_sum{servico="worker",tipo="agendamento.confirmado"} 0.004
+evento_latencia_entrega_segundos_count{servico="worker",tipo="agendamento.confirmado"} 2
+evento_latencia_entrega_segundos_sum{servico="worker",tipo="agendamento.remarcado"} 0.001
+evento_latencia_entrega_segundos_count{servico="worker",tipo="agendamento.remarcado"} 2
+evento_latencia_entrega_segundos_sum{servico="worker",tipo="agendamento.cancelado"} 0
+evento_latencia_entrega_segundos_count{servico="worker",tipo="agendamento.cancelado"} 3

@@ -1,0 +1,181 @@
+# Pipeline de CI/CD da Agenda Clínica: build, test e deploy.
+#
+#   push em main ou pull request -> qualidade -> integracao -> imagem (em PR a imagem é construída, mas não publicada)
+#   tag vX.Y.Z (versão)          -> qualidade -> integracao -> imagem -> deploy
+#
+# O estágio de deploy é um esqueleto: só roda quando a variável de repositório
+# DEPLOY_HABILITADO vale "true" e os segredos do servidor estão cadastrados
+# (ver docs/entrega-continua/estrategia-de-deploy.md).
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+
+# Um push novo cancela a execução anterior da mesma branch. Execuções de tag nunca são canceladas.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  # ---------------------------------------------------------------- BUILD + TEST
+  qualidade:
+    name: Build, lint e testes unitários
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Checagem de tipos
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Testes unitários
+        run: npm test
+
+      - name: Validar o arquivo OpenAPI
+        run: npm run openapi:lint
+
+  # ---------------------------------------------------------------- TEST (integração)
+  integracao:
+    name: Testes de integração (PostgreSQL + Redis)
+    runs-on: ubuntu-latest
+    needs: qualidade
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agenda
+          POSTGRES_PASSWORD: agenda_dev
+          POSTGRES_DB: agenda_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agenda -d agenda_teste"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://agenda:agenda_dev@localhost:5432/agenda_teste
+      REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes de integração
+        run: npm run test:integration
+
+  # ---------------------------------------------------------------- BUILD (imagem)
+  imagem:
+    name: Imagem Docker
+    runs-on: ubuntu-latest
+    needs: [qualidade, integracao]
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      versao: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Gera as tags: a versão (0.1.0) para tags vX.Y.Z, o nome da branch e o SHA do commit.
+      - name: Definir tags da imagem
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=ref,event=branch
+            type=sha,prefix=sha-
+
+      - name: Entrar no GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir e publicar
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------- DEPLOY (esqueleto)
+  deploy:
+    name: Deploy em produção
+    runs-on: ubuntu-latest
+    needs: imagem
+    # Só versões (tags vX.Y.Z) vão para produção, e só com o deploy habilitado no repositório.
+    if: startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_HABILITADO == 'true'
+    environment: producao
+    env:
+      VERSAO: ${{ needs.imagem.outputs.versao }}
+      DESTINO: ${{ secrets.DEPLOY_USUARIO }}@${{ secrets.DEPLOY_HOST }}
+      PASTA: /opt/agenda-clinica
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configurar SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_CHAVE_SSH }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Enviar arquivos de orquestração
+        run: |
+          ssh "$DESTINO" "mkdir -p $PASTA/nginx $PASTA/scripts"
+          scp docker-compose.yml "$DESTINO:$PASTA/docker-compose.yml"
+          scp nginx/default.conf "$DESTINO:$PASTA/nginx/default.conf"
+          scp scripts/deploy.sh "$DESTINO:$PASTA/scripts/deploy.sh"
+
+      # O script troca a versão, espera os health checks e volta sozinho para a versão anterior se falhar.
+      - name: Executar deploy com rollback automático
+        run: ssh "$DESTINO" "cd $PASTA && bash scripts/deploy.sh $VERSAO"

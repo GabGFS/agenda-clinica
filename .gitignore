@@ -1,0 +1,21 @@
+# Dependências e build
+node_modules/
+dist/
+coverage/
+
+# Variáveis de ambiente (nunca versionar segredos)
+.env
+.env.*
+!.env.example
+
+# Logs e arquivos temporários
+*.log
+# Exceção: os logs de evidência do back-end são entregáveis e precisam ir para o repositório.
+!docs/backend/logs/*.log
+npm-debug.log*
+.tmp/
+
+# Sistema operacional e editor
+.DS_Store
+.vscode/
+.idea/

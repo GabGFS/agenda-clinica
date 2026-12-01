@@ -1,0 +1,26 @@
+%%{init: {"flowchart": {"wrappingWidth": 460, "nodeSpacing": 50, "rankSpacing": 60}}}%%
+flowchart LR
+    subgraph nucleo["Subdomínio principal (core)"]
+        agendamento["<b>Agendamento</b><br/>disponibilidade e ciclo<br/>de vida do agendamento"]
+    end
+    subgraph suporte["Subdomínios de suporte"]
+        cadastro["<b>Cadastro</b><br/>profissionais e grades<br/>de atendimento"]
+        notificacoes["<b>Notificações</b><br/>avisos ao paciente"]
+    end
+    subgraph generico["Subdomínios genéricos"]
+        identidade["<b>Identidade e Acesso</b><br/>usuários, login e papéis"]
+        pagamentos["<b>Pagamentos</b><br/>cobrança da consulta<br/>(previsto, fora do MVP)"]
+    end
+
+    cadastro -- "U: Cadastro, D: Agendamento<br/>Cliente e fornecedor,<br/>com camada anticorrupção em D" --> agendamento
+    identidade -- "U: Identidade, D: Agendamento<br/>Conformista:<br/>usa id e papel do token" --> agendamento
+    identidade -- "U: Identidade, D: Cadastro<br/>Conformista" --> cadastro
+    agendamento -- "U: Agendamento, D: Notificações<br/>Linguagem publicada:<br/>eventos no Redis Pub/Sub" --> notificacoes
+    agendamento -. "U: Agendamento, D: Pagamentos<br/>Linguagem publicada (previsto)" .-> pagamentos
+
+    classDef core fill:#1168bd,stroke:#0b4884,color:#ffffff
+    classDef sup fill:#438dd5,stroke:#2e6295,color:#ffffff
+    classDef gen fill:#8a8a8a,stroke:#6b6b6b,color:#ffffff
+    class agendamento core
+    class cadastro,notificacoes sup
+    class identidade,pagamentos gen

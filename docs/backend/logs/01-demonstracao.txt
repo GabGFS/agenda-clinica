@@ -1,0 +1,56 @@
+Agenda Clínica: demonstração contra http://127.0.0.1
+
+01. OK    Health check (readiness)
+      HTTP 200 | X-Request-Id: 6490e318f243bb7708fc840f6e9aa8ca | status: ok
+
+--- Cache-aside na lista de profissionais ---
+02. OK    Login do administrador
+      HTTP 200 | X-Request-Id: 4547d906d5e0828711e6f9b26c65b355
+03. OK    1a leitura da lista: vai ao banco e grava no cache
+      HTTP 200 | X-Cache: MISS | X-Request-Id: 69f8263af9c1628be9d9f92a034d0ffc
+04. OK    2a leitura da lista: servida pelo Redis
+      HTTP 200 | X-Cache: HIT | X-Request-Id: 2be10e4556177acdb006d211e84ace31
+05. OK    Update do profissional: invalida o cache
+      HTTP 200 | X-Request-Id: 805b7d3311a63a77612866fd9d3295f4
+06. OK    Leitura depois do update: MISS de novo
+      HTTP 200 | X-Cache: MISS | X-Request-Id: a48423d7453553bb6b2c984afe1256b3
+
+--- Cache-aside na disponibilidade + eventos Pub/Sub ---
+07. OK    Cadastro do paciente
+      HTTP 201 | X-Request-Id: 39fc093915573975a83ba7b8c997812d
+08. OK    Login do paciente
+      HTTP 200 | X-Request-Id: 8ef36a7a51b22e0c3524f0504ad88bb1
+09. OK    Disponibilidade em 2026-12-01: 1a leitura
+      HTTP 200 | X-Cache: MISS | X-Request-Id: 3ad1e7e6dea4b248bfea3fb89d9be8bb
+10. OK    Disponibilidade: 2a leitura
+      HTTP 200 | X-Cache: HIT | X-Request-Id: 0b16fe4d5cbe4887901890bfb8f64ab7
+11. OK    Paciente agenda o 1o horário livre (publica agendamento.criado)
+      HTTP 201 | X-Request-Id: 1e4092ae0538ef2c4bc694f4984ad2fa | status: PENDENTE
+12. OK    Disponibilidade depois de agendar: cache invalidado
+      HTTP 200 | X-Cache: MISS | X-Request-Id: ec58aab5a2a53278ab0e82e332f30e7a | horário agendado saiu da lista: sim
+13. OK    Mesmo horário de novo: recusado
+      HTTP 409 | X-Request-Id: 74f82294dbc95c9cf20716130a766264
+14. OK    Clínica confirma (publica agendamento.confirmado)
+      HTTP 200 | X-Request-Id: 0dd733f03e1a87e88dae42210fd5b563 | status: CONFIRMADO
+15. OK    Paciente remarca (publica agendamento.remarcado)
+      HTTP 200 | X-Request-Id: 551eaf014718530a265b43d868cb827d | status: PENDENTE
+16. OK    Paciente cancela (publica agendamento.cancelado)
+      HTTP 200 | X-Request-Id: 118dea83ec8a3852aec790ec25b3df02 | status: CANCELADO
+17. OK    Disponibilidade depois de cancelar: cache invalidado
+      HTTP 200 | X-Cache: MISS | X-Request-Id: 218e04688b8664324d91ac465a635a07 | horário cancelado voltou à lista: sim
+
+--- Tratamento de erros ---
+18. OK    Entrada inválida vira 400 com os campos errados
+      HTTP 400 | X-Request-Id: 14456cba36417918e634bd8adeb86eed
+19. OK    Rota protegida sem token vira 401
+      HTTP 401 | X-Request-Id: dba1813a94f19c7872cf7b403322a4f1
+20. OK    Paciente em rota de administrador vira 403
+      HTTP 403 | X-Request-Id: 93919d96c1d4075682ff2a3a4ac41ffa
+
+Para ver cada evento circular entre a API e o worker, procure o requestId nos logs:
+  agendamento.criado       docker compose logs api worker | grep 1e4092ae0538ef2c4bc694f4984ad2fa
+  agendamento.confirmado   docker compose logs api worker | grep 0dd733f03e1a87e88dae42210fd5b563
+  agendamento.remarcado    docker compose logs api worker | grep 551eaf014718530a265b43d868cb827d
+  agendamento.cancelado    docker compose logs api worker | grep 118dea83ec8a3852aec790ec25b3df02
+
+Resultado: todos os passos conferem.

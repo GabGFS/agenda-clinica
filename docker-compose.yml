@@ -1,0 +1,142 @@
+# Agenda Clínica: orquestração com Docker Compose.
+#
+#   Subir:     cp .env.example .env && docker compose up -d --build
+#   Acessar:   http://localhost:8080          (Nginx; a raiz abre a documentação da API)
+#   Logs:      docker compose logs -f api worker
+#   Estado:    docker compose ps
+#   Derrubar:  docker compose down            (acrescente -v para apagar os dados do banco)
+#
+# Topologia:
+#
+#   cliente -> nginx :8080 -> api :3000 -> postgres :5432
+#                                  |  ^
+#                     cache e PUBLISH  |
+#                                  v  |
+#                                redis :6379 -> SUBSCRIBE -> worker
+#
+# Só o nginx publica porta no host. postgres e redis ficam em uma rede interna, sem saída externa.
+
+name: agenda-clinica
+
+# Configuração comum à API e ao worker: mesma imagem, comandos diferentes.
+x-aplicacao: &aplicacao
+  build: .
+  # Local: imagem construída aqui. Produção: APP_IMAGE aponta para o registro e APP_VERSION para a versão.
+  image: ${APP_IMAGE:-agenda-clinica}:${APP_VERSION:-local}
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - borda
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  api:
+    <<: *aplicacao
+    command: ["node", "dist/server.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://${POSTGRES_USER:-agenda}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no arquivo .env}@postgres:5432/${POSTGRES_DB:-agenda}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no arquivo .env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SEED_DEMO: ${SEED_DEMO:-false}
+      CLINIC_TIMEZONE: ${CLINIC_TIMEZONE:-America/Sao_Paulo}
+      CACHE_TTL_PROFISSIONAIS_S: ${CACHE_TTL_PROFISSIONAIS_S:-300}
+      CACHE_TTL_DISPONIBILIDADE_S: ${CACHE_TTL_DISPONIBILIDADE_S:-60}
+    networks:
+      - borda
+      - dados
+    healthcheck:
+      # Readiness: só fica "healthy" (e só então o nginx sobe) quando o PostgreSQL responde.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *aplicacao
+    command: ["node", "dist/worker.js"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      WORKER_PORT: 3001
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://redis:6379
+      CLINIC_TIMEZONE: ${CLINIC_TIMEZONE:-America/Sao_Paulo}
+    networks:
+      - dados
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agenda}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no arquivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-agenda}
+    volumes:
+      - postgres_dados:/var/lib/postgresql/data
+    networks:
+      - dados
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Cache e mensageria são descartáveis: sem persistência em disco, memória limitada e
+    # descarte das chaves menos usadas quando o limite é atingido.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - dados
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  # Rede de borda: nginx <-> api.
+  borda: {}
+  # Rede de dados: api, worker, postgres e redis. Interna: sem rota para fora do host.
+  dados:
+    internal: true
+
+volumes:
+  postgres_dados: {}

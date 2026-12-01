@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    actor P as Paciente
+    participant N as Nginx
+    participant A as API
+    participant B as PostgreSQL
+    participant R as Redis
+    participant W as Worker
+
+    P->>N: POST /api/v1/agendamentos
+    N->>A: encaminha com X-Request-Id
+    A->>B: lê profissional e grade
+    A->>A: agregado valida as regras
+    A->>B: INSERT agendamentos
+    Note over B: A restrição EXCLUDE recusa<br/>período sobreposto (409)
+    A->>R: DEL chave de disponibilidade do dia
+    A->>R: PUBLISH agenda.eventos.agendamento.criado
+    R-->>W: entrega ao assinante (PSUBSCRIBE)
+    A-->>N: 201 Created
+    N-->>P: 201 Created + X-Request-Id
+    W->>W: envia a notificação

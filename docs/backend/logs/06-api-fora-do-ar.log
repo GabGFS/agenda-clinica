@@ -1,0 +1,22 @@
+# API fora do ar: o Nginx responde 503 em JSON e o serviço volta sem intervenção no proxy.
+# Linhas iniciadas por $ são os comandos executados.
+
+$ docker stop ac-api                                   # para o container da API (SIGTERM)
+$ docker logs ac-api | tail -2                         # encerramento gracioso
+  {"level":"info","time":"2026-11-30T06:13:03.487Z","servico":"api","sinal":"SIGTERM","msg":"encerrando a API"}
+  {"level":"info","time":"2026-11-30T06:13:03.488Z","servico":"api","msg":"API encerrada"}
+
+$ curl -i http://127.0.0.1/api/v1/profissionais
+  HTTP/1.1 503 Service Temporarily Unavailable
+  Content-Type: application/json; charset=utf-8
+  X-Request-Id: 282d3aa88909368f364ae109c15a601b
+  Retry-After: 5
+  {"erro":{"codigo":"SERVICO_INDISPONIVEL","mensagem":"API temporariamente indisponível. Tente novamente em instantes.","requestId":"282d3aa88909368f364ae109c15a601b"}}
+
+$ curl -i http://127.0.0.1/healthz                     # o proxy continua de pé
+  HTTP/1.1 200 OK
+  ok
+
+$ docker start ac-api && sleep 5                       # a API volta
+$ curl http://127.0.0.1/api/v1/profissionais
+  HTTP 200 | X-Cache: HIT

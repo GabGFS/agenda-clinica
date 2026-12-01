@@ -1,0 +1,55 @@
+# Redis fora do ar: a API continua atendendo, o circuit breaker abre e tudo se recupera sozinho.
+# Requisições feitas pelo Nginx (porta 80). Linhas iniciadas por $ são os comandos executados.
+
+$ curl http://127.0.0.1/api/v1/profissionais          # antes da falha, duas leituras
+  HTTP 200 | X-Cache: MISS | 0.009468s
+  HTTP 200 | X-Cache: HIT | 0.004157s
+
+$ redis-cli shutdown nosave                            # derruba o Redis
+$ curl http://127.0.0.1/api/v1/profissionais          # 7 leituras seguidas com o Redis fora
+  1: HTTP 200 | X-Cache: BYPASS | 0.003453s
+  2: HTTP 200 | X-Cache: BYPASS | 0.002267s
+  3: HTTP 200 | X-Cache: BYPASS | 0.002122s
+  4: HTTP 200 | X-Cache: BYPASS | 0.002437s
+  5: HTTP 200 | X-Cache: BYPASS | 0.002341s
+  6: HTTP 200 | X-Cache: BYPASS | 0.001852s
+  7: HTTP 200 | X-Cache: BYPASS | 0.002119s
+
+$ curl http://127.0.0.1/api/v1/health/ready
+  {"status":"degradado","versao":"0.1.0","dependencias":{"postgres":"ok","redis":"indisponivel"}} (HTTP 200)
+
+$ curl -X POST http://127.0.0.1/api/v1/agendamentos ...   # escrita com o Redis fora
+  HTTP 201 | status do agendamento: PENDENTE | X-Request-Id: 7acf3bc4a26098b69b17527323301a37
+
+$ redis-server ...                                     # o Redis volta
+$ sleep 12                                             # o circuito fica aberto por 10 s
+$ curl http://127.0.0.1/api/v1/profissionais          # duas leituras depois da volta
+  HTTP 200 | X-Cache: MISS | 0.005497s
+  HTTP 200 | X-Cache: HIT | 0.002091s
+
+$ curl http://127.0.0.1/api/v1/health/ready
+  {"status":"ok","versao":"0.1.0","dependencias":{"postgres":"ok","redis":"ok"}} (HTTP 200)
+
+$ redis-cli pubsub numpat                              # o worker refez a assinatura sozinho
+  1
+
+$ curl -X PATCH http://127.0.0.1/api/v1/agendamentos/{id}/cancelar   # evento volta a circular
+  HTTP 200 | status do agendamento: CANCELADO | X-Request-Id: bbbe386fdb3097faced31ff701c2e63a
+
+# Logs da API no mesmo intervalo: erro de conexão, cinco falhas de cache, abertura do circuito,
+# falha ao publicar o evento do agendamento criado sem Redis e fechamento do circuito na volta.
+{"level":"warn","time":"2026-11-30T06:12:14.186Z","servico":"api","cliente":"api","motivo":"Socket closed unexpectedly","msg":"erro na conexão com o Redis"}
+{"level":"warn","time":"2026-11-30T06:12:14.187Z","servico":"api","cliente":"api","motivo":"connect ECONNREFUSED 127.0.0.1:6379","msg":"erro na conexão com o Redis"}
+{"level":"warn","time":"2026-11-30T06:12:15.195Z","servico":"api","modulo":"cache","requestId":"16fdb2f8a79c04cdee5e4548dc0e822f","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"warn","time":"2026-11-30T06:12:15.204Z","servico":"api","modulo":"cache","requestId":"f148c68d42ba2877fbb61ae91adad094","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"warn","time":"2026-11-30T06:12:15.211Z","servico":"api","modulo":"cache","requestId":"951dc5134918e0e86bc48f72e81e3afc","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"warn","time":"2026-11-30T06:12:15.218Z","servico":"api","modulo":"cache","requestId":"63c49d442583b5326739c95ca06e1436","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"warn","time":"2026-11-30T06:12:15.225Z","servico":"api","requestId":"060cfd31202b54513a6dd32c70ced6a8","circuito":"redis-cache","de":"FECHADO","para":"ABERTO","msg":"circuit breaker mudou de estado"}
+{"level":"warn","time":"2026-11-30T06:12:15.225Z","servico":"api","modulo":"cache","requestId":"060cfd31202b54513a6dd32c70ced6a8","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"warn","time":"2026-11-30T06:12:32.858Z","servico":"api","requestId":"d1d4725dee67606e1085ba9408ec3636","circuito":"redis-cache","de":"ABERTO","para":"MEIO_ABERTO","msg":"circuit breaker mudou de estado"}
+{"level":"warn","time":"2026-11-30T06:12:32.859Z","servico":"api","requestId":"d1d4725dee67606e1085ba9408ec3636","circuito":"redis-cache","de":"MEIO_ABERTO","para":"ABERTO","msg":"circuit breaker mudou de estado"}
+{"level":"warn","time":"2026-11-30T06:12:32.859Z","servico":"api","modulo":"cache","requestId":"d1d4725dee67606e1085ba9408ec3636","operacao":"leitura","recurso":"profissionais","chave":"agenda:v1:profissionais:lista","motivo":"The client is offline","msg":"falha no cache, seguindo sem ele"}
+{"level":"error","time":"2026-11-30T06:12:32.898Z","servico":"api","modulo":"eventos","requestId":"7acf3bc4a26098b69b17527323301a37","canal":"agenda.eventos.agendamento.criado","eventoId":"69c8710f-c651-46f5-bc7a-5a04877c4f5e","tipo":"agendamento.criado","correlationId":"7acf3bc4a26098b69b17527323301a37","motivo":"The client is offline","msg":"falha ao publicar evento"}
+{"level":"info","time":"2026-11-30T06:12:35.855Z","servico":"api","cliente":"api","msg":"conexão com o Redis pronta"}
+{"level":"warn","time":"2026-11-30T06:12:44.931Z","servico":"api","requestId":"3530b82bf4089e66356a23e6b6181ee4","circuito":"redis-cache","de":"ABERTO","para":"MEIO_ABERTO","msg":"circuit breaker mudou de estado"}
+{"level":"warn","time":"2026-11-30T06:12:44.932Z","servico":"api","requestId":"3530b82bf4089e66356a23e6b6181ee4","circuito":"redis-cache","de":"MEIO_ABERTO","para":"FECHADO","msg":"circuit breaker mudou de estado"}

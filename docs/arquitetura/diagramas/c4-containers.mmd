@@ -1,0 +1,35 @@
+%%{init: {"flowchart": {"wrappingWidth": 460, "nodeSpacing": 50, "rankSpacing": 60}}}%%
+flowchart TB
+    paciente["<b>Paciente</b><br/>[Pessoa]"]
+    recepcao["<b>Recepção da clínica</b><br/>[Pessoa]"]
+
+    subgraph sistema[" "]
+        direction TB
+        rotulo["<b>Agenda Clínica</b><br/>[Sistema de software]"]
+        nginx["<b>Proxy reverso</b><br/>[Container: Nginx 1.28]<br/>Ponto único de entrada: roteamento, limite de<br/>requisições, timeouts e geração do request id"]
+        api["<b>API</b><br/>[Container: Node.js 22, Express 5, TypeScript]<br/>Monólito modular com os módulos Identidade,<br/>Profissionais e Agendamentos. Aplica as regras de<br/>negócio, o cache-aside e publica eventos"]
+        worker["<b>Worker de notificações</b><br/>[Container: Node.js 22, TypeScript]<br/>Assina os eventos de agendamento<br/>e notifica o paciente"]
+        banco[("<b>Banco de dados</b><br/>[Container: PostgreSQL 16]<br/>Usuários, profissionais, grades e<br/>agendamentos. Fonte de verdade")]
+        redis[("<b>Cache e mensageria</b><br/>[Container: Redis 7]<br/>Cache distribuído com TTL<br/>e canais Pub/Sub")]
+    end
+
+    email["<b>Provedor de e-mail</b><br/>[Sistema externo, integração prevista]"]
+
+    rotulo ~~~ worker
+    paciente -- "Usa a API<br/>[HTTPS, JSON]" --> nginx
+    recepcao -- "Usa a API<br/>[HTTPS, JSON]" --> nginx
+    nginx -- "Encaminha /api/<br/>[HTTP/1.1, keepalive]" --> api
+    api -- "Lê e grava<br/>[SQL, TCP 5432]" --> banco
+    api -- "GET, SET com TTL, DEL<br/>e PUBLISH<br/>[RESP, TCP 6379]" --> redis
+    worker -- "Assina e recebe eventos<br/>[PSUBSCRIBE, TCP 6379]" --> redis
+    worker -. "Envia notificações<br/>[hoje: envio simulado em log]" .-> email
+
+    classDef pessoa fill:#08427b,stroke:#052e56,color:#ffffff
+    classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+    classDef externo fill:#8a8a8a,stroke:#6b6b6b,color:#ffffff
+    class paciente,recepcao pessoa
+    class nginx,api,worker,banco,redis container
+    class email externo
+    classDef rotulo fill:#ffffff,stroke:#ffffff,color:#222222
+    class rotulo rotulo
+    style sistema fill:#ffffff,stroke:#444444,stroke-dasharray:6 4,color:#222222

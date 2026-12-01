@@ -1,0 +1,28 @@
+# Sobreposição para desenvolvimento local: publica PostgreSQL e Redis no host (só em 127.0.0.1),
+# para rodar a API com `npm run dev` e os testes de integração fora do Docker.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
+#
+# Funciona com a pilha parada ou no ar. Para voltar ao normal: docker compose up -d
+#
+# Não usar em produção.
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - dados
+      - desenvolvimento
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - dados
+      - desenvolvimento
+
+networks:
+  # A rede "dados" é interna e uma rede interna não publica portas. No desenvolvimento, banco e
+  # Redis entram também nesta rede comum, que é por onde as portas chegam ao host.
+  desenvolvimento: {}

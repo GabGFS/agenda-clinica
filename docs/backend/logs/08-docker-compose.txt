@@ -1,0 +1,293 @@
+Execução do docker-compose.yml do projeto, do zero. Data: 30/11/2026.
+
+Ambiente: Docker Engine 29.9.3, Docker Compose v5.7.1, Linux x86_64.
+
+Imagens de base: a máquina desta captura não tinha acesso ao Docker Hub. As tags node:22-alpine,
+nginx:1.28-alpine, postgres:16-alpine e redis:7-alpine apontavam para imagens locais equivalentes
+(Node 22.23.5, Nginx 1.24.0, PostgreSQL 16.15 e Redis 7.0.15), e não para as imagens oficiais.
+O docker-compose.yml, o Dockerfile e o nginx/default.conf são os do repositório, sem alteração.
+
+As linhas de progresso do build (prefixo "#") foram omitidas. O restante é a saída dos comandos.
+
+==================== 1. Subida ====================
+
+$ cp .env.example .env
+
+$ docker compose up -d --build
+ Image agenda-clinica:local Building
+ Image agenda-clinica:local Building
+ Image agenda-clinica:local Built
+ Image agenda-clinica:local Built
+ Network agenda-clinica_borda Creating
+ Network agenda-clinica_dados Creating
+ Volume agenda-clinica_postgres_dados Creating
+ Volume agenda-clinica_postgres_dados Created
+ Network agenda-clinica_dados Created
+ Container agenda-clinica-postgres-1 Creating
+ Container agenda-clinica-redis-1 Creating
+ Network agenda-clinica_borda Created
+ Container agenda-clinica-postgres-1 Created
+ Container agenda-clinica-redis-1 Created
+ Container agenda-clinica-worker-1 Creating
+ Container agenda-clinica-api-1 Creating
+ Container agenda-clinica-api-1 Created
+ Container agenda-clinica-nginx-1 Creating
+ Container agenda-clinica-worker-1 Created
+ Container agenda-clinica-nginx-1 Created
+ Container agenda-clinica-postgres-1 Starting
+ Container agenda-clinica-redis-1 Starting
+ Container agenda-clinica-postgres-1 Started
+ Container agenda-clinica-postgres-1 Waiting
+ Container agenda-clinica-redis-1 Started
+ Container agenda-clinica-redis-1 Waiting
+ Container agenda-clinica-postgres-1 Healthy
+ Container agenda-clinica-redis-1 Healthy
+ Container agenda-clinica-worker-1 Starting
+ Container agenda-clinica-api-1 Starting
+ Container agenda-clinica-worker-1 Started
+ Container agenda-clinica-api-1 Started
+ Container agenda-clinica-api-1 Waiting
+ Container agenda-clinica-api-1 Healthy
+ Container agenda-clinica-nginx-1 Starting
+ Container agenda-clinica-nginx-1 Started
+
+$ docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+SERVICE    IMAGE                  STATUS                    PORTS
+api        agenda-clinica:local   Up 17 seconds (healthy)   3000/tcp
+nginx      nginx:1.28-alpine      Up 12 seconds (healthy)   0.0.0.0:8080->80/tcp
+postgres   postgres:16-alpine     Up 23 seconds (healthy)   5432/tcp
+redis      redis:7-alpine         Up 23 seconds (healthy)   6379/tcp
+worker     agenda-clinica:local   Up 17 seconds (healthy)   3000/tcp
+
+==================== 2. Entrada pelo Nginx ====================
+
+$ curl -si http://localhost:8080/ | grep -i -E '^HTTP|^location'
+HTTP/1.1 302 Moved Temporarily
+Location: /api/docs/
+
+$ curl -s http://localhost:8080/api/v1/health/ready
+{"status":"ok","versao":"0.1.0","dependencias":{"postgres":"ok","redis":"ok"}}
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/api/docs/
+200
+
+$ curl -s http://localhost:8080/metrics
+{"erro":{"codigo":"NAO_ENCONTRADO","mensagem":"Recurso não encontrado.","requestId":"efbe77bef6f886863033a05d4ff35bc5"}}
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/health/ready
+404
+
+==================== 3. Roteiro de demonstração ====================
+
+$ node scripts/demo.mjs
+Agenda Clínica: demonstração contra http://localhost:8080
+
+01. OK    Health check (readiness)
+      HTTP 200 | X-Request-Id: b6c21121b9424fc39cb83abdfd8cab20 | status: ok
+
+--- Cache-aside na lista de profissionais ---
+02. OK    Login do administrador
+      HTTP 200 | X-Request-Id: 2438383305f78af7fedc8c47f7118c01
+03. OK    1a leitura da lista: vai ao banco e grava no cache
+      HTTP 200 | X-Cache: MISS | X-Request-Id: 85217603e879565610664a3c4b95f0b7
+04. OK    2a leitura da lista: servida pelo Redis
+      HTTP 200 | X-Cache: HIT | X-Request-Id: 164f0b5f90cddb4b632536d4c5d68538
+05. OK    Update do profissional: invalida o cache
+      HTTP 200 | X-Request-Id: 617eb8c597b6bb05064c513a9ec461d6
+06. OK    Leitura depois do update: MISS de novo
+      HTTP 200 | X-Cache: MISS | X-Request-Id: e53257e2ea4ca80af278962aeace4613
+
+--- Cache-aside na disponibilidade + eventos Pub/Sub ---
+07. OK    Cadastro do paciente
+      HTTP 201 | X-Request-Id: a505617aa6c3a2acefd50a57e611500b
+08. OK    Login do paciente
+      HTTP 200 | X-Request-Id: b73c139003934e1e5e0369b59b2492a3
+09. OK    Disponibilidade em 2026-12-01: 1a leitura
+      HTTP 200 | X-Cache: MISS | X-Request-Id: b450b78797362a415a6ee4ca9e92fc9c
+10. OK    Disponibilidade: 2a leitura
+      HTTP 200 | X-Cache: HIT | X-Request-Id: 368cc059dfa520722f55d70f384a1485
+11. OK    Paciente agenda o 1o horário livre (publica agendamento.criado)
+      HTTP 201 | X-Request-Id: 6af20f90857a7519856c864da724a674 | status: PENDENTE
+12. OK    Disponibilidade depois de agendar: cache invalidado
+      HTTP 200 | X-Cache: MISS | X-Request-Id: a8ce31fff60a3000cdb39cdc114dfdae | horário agendado saiu da lista: sim
+13. OK    Mesmo horário de novo: recusado
+      HTTP 409 | X-Request-Id: 8112602c7e7aba041cb29f27e205d72a
+14. OK    Clínica confirma (publica agendamento.confirmado)
+      HTTP 200 | X-Request-Id: a6e01a35605d2ed27e14f844bda18c2a | status: CONFIRMADO
+15. OK    Paciente remarca (publica agendamento.remarcado)
+      HTTP 200 | X-Request-Id: 1eebad530ef8e2fa078413ef529e7e74 | status: PENDENTE
+16. OK    Paciente cancela (publica agendamento.cancelado)
+      HTTP 200 | X-Request-Id: 67f5e4dc67a3ea2ccb59a3533462b670 | status: CANCELADO
+17. OK    Disponibilidade depois de cancelar: cache invalidado
+      HTTP 200 | X-Cache: MISS | X-Request-Id: 76b8cb0596360c45d7233e144c44161c | horário cancelado voltou à lista: sim
+
+--- Tratamento de erros ---
+18. OK    Entrada inválida vira 400 com os campos errados
+      HTTP 400 | X-Request-Id: 2144cd6affa3e172fb14486a760c48f8
+19. OK    Rota protegida sem token vira 401
+      HTTP 401 | X-Request-Id: 9835c5c47c172f8177d7738561a622a9
+20. OK    Paciente em rota de administrador vira 403
+      HTTP 403 | X-Request-Id: 90ef9b9c4e41fa5d9d9565e4fe5fc86f
+
+Para ver cada evento circular entre a API e o worker, procure o requestId nos logs:
+  agendamento.criado       docker compose logs api worker | grep 6af20f90857a7519856c864da724a674
+  agendamento.confirmado   docker compose logs api worker | grep a6e01a35605d2ed27e14f844bda18c2a
+  agendamento.remarcado    docker compose logs api worker | grep 1eebad530ef8e2fa078413ef529e7e74
+  agendamento.cancelado    docker compose logs api worker | grep 67f5e4dc67a3ea2ccb59a3533462b670
+
+Resultado: todos os passos conferem.
+
+==================== 4. Um evento pelos três containers ====================
+
+$ docker compose logs --no-color nginx api worker | grep 6af20f90857a7519856c864da724a674
+nginx-1  | {"time":"2026-11-30T06:44:33+00:00","servico":"nginx","requestId":"6af20f90857a7519856c864da724a674","metodo":"POST","url":"/api/v1/agendamentos","status":201,"duracaoS":0.008,"upstreamS":"0.007","upstream":"172.20.0.2:3000","cache":"","ip":"172.20.0.1"}
+worker-1  | {"level":"info","time":"2026-11-30T06:44:33.676Z","servico":"worker","modulo":"eventos","requestId":"6af20f90857a7519856c864da724a674","canal":"agenda.eventos.agendamento.criado","eventoId":"cdb0ef83-9b36-4df9-a5bf-958f7b0ba881","tipo":"agendamento.criado","correlationId":"6af20f90857a7519856c864da724a674","latenciaMs":4,"msg":"evento recebido"}
+worker-1  | {"level":"info","time":"2026-11-30T06:44:33.703Z","servico":"worker","modulo":"notificacoes","requestId":"6af20f90857a7519856c864da724a674","canalDeEnvio":"email","destinatario":"p***@exemplo.com","assunto":"Recebemos o seu pedido de agendamento","msg":"notificação enviada (envio simulado)"}
+worker-1  | {"level":"info","time":"2026-11-30T06:44:33.703Z","servico":"worker","modulo":"eventos","requestId":"6af20f90857a7519856c864da724a674","canal":"agenda.eventos.agendamento.criado","eventoId":"cdb0ef83-9b36-4df9-a5bf-958f7b0ba881","tipo":"agendamento.criado","correlationId":"6af20f90857a7519856c864da724a674","msg":"evento processado"}
+api-1     | {"level":"info","time":"2026-11-30T06:44:33.670Z","servico":"api","modulo":"agendamentos","requestId":"6af20f90857a7519856c864da724a674","agendamentoId":"fe259138-92df-4ac2-8031-6c52e5ddd856","profissionalId":"ad7c7cda-a7c6-4635-b1ab-4cd8d0408690","inicio":"2026-12-01T16:00:00.000Z","msg":"agendamento criado"}
+api-1     | {"level":"info","time":"2026-11-30T06:44:33.672Z","servico":"api","modulo":"cache","requestId":"6af20f90857a7519856c864da724a674","chaves":["agenda:v1:disponibilidade:ad7c7cda-a7c6-4635-b1ab-4cd8d0408690:2026-12-01"],"removidas":1,"recurso":"disponibilidade","motivo":"agendamento criado","msg":"cache invalidado"}
+api-1     | {"level":"info","time":"2026-11-30T06:44:33.673Z","servico":"api","modulo":"eventos","requestId":"6af20f90857a7519856c864da724a674","canal":"agenda.eventos.agendamento.criado","eventoId":"cdb0ef83-9b36-4df9-a5bf-958f7b0ba881","tipo":"agendamento.criado","correlationId":"6af20f90857a7519856c864da724a674","assinantes":1,"msg":"evento publicado"}
+api-1     | {"level":"info","time":"2026-11-30T06:44:33.673Z","servico":"api","req":{"metodo":"POST","url":"/api/v1/agendamentos"},"requestId":"6af20f90857a7519856c864da724a674","res":{"status":201},"duracaoMs":7,"msg":"POST /api/v1/agendamentos 201"}
+
+$ docker compose exec redis redis-cli pubsub numpat
+1
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/api/v1/profissionais
+200
+
+$ docker compose exec redis redis-cli ttl agenda:v1:profissionais:lista
+300
+
+$ docker compose exec redis redis-cli ttl agenda:v1:profissionais:lista
+297
+
+==================== 5. Isolamento de rede ====================
+
+$ docker compose ps -q | xargs docker inspect --format '{{.Name}}: {{range $rede, $_ := .NetworkSettings.Networks}}{{$rede}} {{end}}' | sort
+/agenda-clinica-api-1: agenda-clinica_borda agenda-clinica_dados
+/agenda-clinica-nginx-1: agenda-clinica_borda
+/agenda-clinica-postgres-1: agenda-clinica_dados
+/agenda-clinica-redis-1: agenda-clinica_dados
+/agenda-clinica-worker-1: agenda-clinica_dados
+
+$ docker compose exec nginx wget -T 3 -O /dev/null http://redis:6379
+--2026-11-30 06:44:37--  http://redis:6379/
+Resolving redis (redis)... failed: Name or service not known.
+wget: unable to resolve host address 'redis'
+
+$ docker network inspect agenda-clinica_dados --format 'rede dados interna: {{.Internal}}'
+rede dados interna: true
+
+$ docker network inspect agenda-clinica_borda --format 'rede borda interna: {{.Internal}}'
+rede borda interna: false
+
+==================== 6. API fora do ar ====================
+
+$ docker compose stop api
+ Container agenda-clinica-api-1 Stopping
+ Container agenda-clinica-api-1 Stopped
+
+$ curl -si http://localhost:8080/api/v1/profissionais
+HTTP/1.1 503 Service Temporarily Unavailable
+Server: nginx
+Date: Mon, 30 Nov 2026 06:44:40 GMT
+Content-Type: application/json; charset=utf-8
+Content-Length: 167
+Connection: keep-alive
+X-Request-Id: b1503be2fa7798f42b7b7e6a3d41a8c3
+Retry-After: 5
+
+{"erro":{"codigo":"SERVICO_INDISPONIVEL","mensagem":"API temporariamente indisponível. Tente novamente em instantes.","requestId":"b1503be2fa7798f42b7b7e6a3d41a8c3"}}
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/healthz
+200
+
+$ docker compose start api
+ Container agenda-clinica-postgres-1 Waiting
+ Container agenda-clinica-redis-1 Waiting
+ Container agenda-clinica-postgres-1 Healthy
+ Container agenda-clinica-redis-1 Healthy
+ Container agenda-clinica-api-1 Starting
+ Container agenda-clinica-api-1 Started
+
+$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/api/v1/profissionais
+200
+
+==================== 7. Redis fora do ar ====================
+
+$ curl -si http://localhost:8080/api/v1/profissionais | grep -i -E '^HTTP|^x-cache'
+HTTP/1.1 200 OK
+X-Cache: HIT
+
+$ docker compose stop redis
+ Container agenda-clinica-redis-1 Stopping
+ Container agenda-clinica-redis-1 Stopped
+
+$ for i in 1 2 3 4 5 6 7; do curl -s -o /dev/null -D - -w 'tempo: %{time_total}s\n' http://localhost:8080/api/v1/profissionais | grep -i -E '^HTTP|^x-cache|^tempo' | tr -d '\r' | paste -sd' ' -; done
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.004237s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.002911s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.002515s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.002327s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.002482s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.003161s
+HTTP/1.1 200 OK X-Cache: BYPASS tempo: 0.002251s
+
+$ curl -s http://localhost:8080/api/v1/health/ready
+{"status":"degradado","versao":"0.1.0","dependencias":{"postgres":"ok","redis":"indisponivel"}}
+
+$ docker compose start redis
+ Container agenda-clinica-redis-1 Starting
+ Container agenda-clinica-redis-1 Started
+
+(10 segundos depois)
+
+$ curl -si http://localhost:8080/api/v1/profissionais | grep -i -E '^HTTP|^x-cache'
+HTTP/1.1 200 OK
+X-Cache: HIT
+
+$ curl -s http://localhost:8080/api/v1/health/ready
+{"status":"ok","versao":"0.1.0","dependencias":{"postgres":"ok","redis":"ok"}}
+
+$ docker compose exec redis redis-cli pubsub numpat
+1
+
+$ docker compose logs --no-color api | grep 'circuit breaker'
+api-1  | {"level":"warn","time":"2026-11-30T06:44:48.183Z","servico":"api","requestId":"5c611796ae07b5118989ddb674f34c06","circuito":"redis-cache","de":"FECHADO","para":"ABERTO","msg":"circuit breaker mudou de estado"}
+api-1  | {"level":"warn","time":"2026-11-30T06:44:58.477Z","servico":"api","requestId":"d4f3dd25410d62657fc3678229669bb4","circuito":"redis-cache","de":"ABERTO","para":"MEIO_ABERTO","msg":"circuit breaker mudou de estado"}
+api-1  | {"level":"warn","time":"2026-11-30T06:44:58.478Z","servico":"api","requestId":"d4f3dd25410d62657fc3678229669bb4","circuito":"redis-cache","de":"MEIO_ABERTO","para":"FECHADO","msg":"circuit breaker mudou de estado"}
+
+==================== 8. Estado final e encerramento ====================
+
+$ docker compose ps --format 'table {{.Service}}\t{{.Status}}'
+SERVICE    STATUS
+api        Up 17 seconds (healthy)
+nginx      Up 37 seconds (healthy)
+postgres   Up 49 seconds (healthy)
+redis      Up 10 seconds (healthy)
+worker     Up 43 seconds (healthy)
+
+$ docker compose down
+ Container agenda-clinica-nginx-1 Stopping
+ Container agenda-clinica-worker-1 Stopping
+ Container agenda-clinica-nginx-1 Stopped
+ Container agenda-clinica-nginx-1 Removing
+ Container agenda-clinica-nginx-1 Removed
+ Container agenda-clinica-worker-1 Stopped
+ Container agenda-clinica-worker-1 Removing
+ Container agenda-clinica-api-1 Stopping
+ Container agenda-clinica-worker-1 Removed
+ Container agenda-clinica-api-1 Stopped
+ Container agenda-clinica-api-1 Removing
+ Container agenda-clinica-api-1 Removed
+ Container agenda-clinica-redis-1 Stopping
+ Container agenda-clinica-postgres-1 Stopping
+ Container agenda-clinica-redis-1 Stopped
+ Container agenda-clinica-redis-1 Removing
+ Container agenda-clinica-redis-1 Removed
+ Container agenda-clinica-postgres-1 Stopped
+ Container agenda-clinica-postgres-1 Removing
+ Container agenda-clinica-postgres-1 Removed
+ Network agenda-clinica_borda Removing
+ Network agenda-clinica_dados Removing
+ Network agenda-clinica_borda Removed
+ Network agenda-clinica_dados Removed

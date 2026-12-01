@@ -1,0 +1,6 @@
+# Regras do lint do OpenAPI (npm run openapi:lint).
+extends:
+  - recommended
+rules:
+  # O projeto não define licença.
+  info-license: off

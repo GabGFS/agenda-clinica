@@ -1,0 +1,21 @@
+%%{init: {"flowchart": {"wrappingWidth": 460, "nodeSpacing": 50, "rankSpacing": 60}}}%%
+flowchart TB
+    paciente["<b>Paciente</b><br/>[Pessoa]<br/>Consulta horários livres e gerencia<br/>os próprios agendamentos"]
+    recepcao["<b>Recepção da clínica</b><br/>[Pessoa]<br/>Cadastra profissionais e grades,<br/>confirma e conclui agendamentos"]
+
+    agenda["<b>Agenda Clínica</b><br/>[Sistema de software]<br/>Publica a disponibilidade dos profissionais e<br/>controla o ciclo de vida dos agendamentos"]
+
+    email["<b>Provedor de e-mail</b><br/>[Sistema externo, integração prevista]<br/>Entrega as notificações ao paciente"]
+    pagamento["<b>Gateway de pagamento</b><br/>[Sistema externo, integração prevista]<br/>Processa a cobrança da consulta"]
+
+    paciente -- "Consulta disponibilidade, agenda,<br/>remarca e cancela<br/>[HTTPS, JSON]" --> agenda
+    recepcao -- "Gerencia profissionais<br/>e agendamentos<br/>[HTTPS, JSON]" --> agenda
+    agenda -. "Envia notificações<br/>[hoje: envio simulado em log]" .-> email
+    agenda -. "Solicita cobrança<br/>[fora do MVP]" .-> pagamento
+
+    classDef pessoa fill:#08427b,stroke:#052e56,color:#ffffff
+    classDef sistema fill:#1168bd,stroke:#0b4884,color:#ffffff
+    classDef externo fill:#8a8a8a,stroke:#6b6b6b,color:#ffffff
+    class paciente,recepcao pessoa
+    class agenda sistema
+    class email,pagamento externo

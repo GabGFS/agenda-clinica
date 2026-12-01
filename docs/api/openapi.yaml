@@ -1,0 +1,1032 @@
+openapi: 3.0.3
+info:
+  title: Agenda Clínica API
+  version: 0.1.0
+  description: |
+    API de agendamento de consultas de uma clínica.
+
+    **Autenticação:** JWT no cabeçalho `Authorization: Bearer <token>`, obtido em `POST /auth/login`.
+    Papéis: `PACIENTE` (agenda e gerencia os próprios agendamentos) e `ADMIN` (a clínica).
+
+    **Cache:** as consultas de profissionais e de disponibilidade usam cache-aside no Redis.
+    O cabeçalho `X-Cache` da resposta informa a origem do dado: `HIT` (Redis), `MISS` (banco,
+    com gravação no cache) ou `BYPASS` (banco, com o Redis indisponível).
+
+    **Rastreamento:** toda resposta leva `X-Request-Id`. O mesmo id aparece nos logs do Nginx,
+    da API e do worker que consome os eventos gerados pela requisição.
+
+    **Erros:** todas as respostas de erro seguem o esquema `Erro`.
+servers:
+  - url: /api/v1
+    description: Mesma origem (via Nginx em http://localhost:8080 no docker compose)
+tags:
+  - name: Saúde
+    description: Verificações de disponibilidade do serviço
+  - name: Identidade
+    description: Cadastro de paciente, login e perfil
+  - name: Profissionais
+    description: Profissionais da clínica e suas grades de atendimento
+  - name: Agendamentos
+    description: Disponibilidade e ciclo de vida do agendamento
+
+paths:
+  /health:
+    get:
+      tags: [Saúde]
+      summary: Liveness
+      description: Indica que o processo da API está de pé. Não consulta dependências.
+      operationId: verificarVida
+      security: []
+      responses:
+        '200':
+          description: API no ar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saude'
+        '429':
+          $ref: '#/components/responses/MuitasRequisicoes'
+
+  /health/ready:
+    get:
+      tags: [Saúde]
+      summary: Readiness
+      description: |
+        Indica se a API pode receber tráfego. O PostgreSQL é obrigatório. Com o Redis fora, o
+        status é `degradado` e a resposta continua 200, porque a API funciona sem cache.
+      operationId: verificarProntidao
+      security: []
+      responses:
+        '200':
+          description: Pronta (`ok`) ou pronta sem cache (`degradado`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prontidao'
+        '429':
+          $ref: '#/components/responses/MuitasRequisicoes'
+        '503':
+          description: PostgreSQL indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prontidao'
+
+  /auth/registrar:
+    post:
+      tags: [Identidade]
+      summary: Cadastrar paciente
+      operationId: registrarPaciente
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrarEntrada'
+      responses:
+        '201':
+          description: Paciente cadastrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '409':
+          $ref: '#/components/responses/Conflito'
+
+  /auth/login:
+    post:
+      tags: [Identidade]
+      summary: Entrar e obter o token JWT
+      description: O Nginx limita esta rota a 20 requisições por minuto por IP.
+      operationId: entrar
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginEntrada'
+      responses:
+        '200':
+          description: Autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginSaida'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '429':
+          $ref: '#/components/responses/MuitasRequisicoes'
+
+  /auth/perfil:
+    get:
+      tags: [Identidade]
+      summary: Dados do usuário autenticado
+      operationId: obterPerfil
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+
+  /profissionais:
+    get:
+      tags: [Profissionais]
+      summary: Listar profissionais ativos
+      description: Consulta pública, servida por cache-aside (TTL padrão de 300 s).
+      operationId: listarProfissionais
+      security: []
+      parameters:
+        - name: especialidade
+          in: query
+          description: Filtra pela especialidade exata, sem diferenciar maiúsculas de minúsculas.
+          schema:
+            type: string
+            maxLength: 60
+      responses:
+        '200':
+          description: Lista de profissionais
+          headers:
+            X-Cache:
+              $ref: '#/components/headers/X-Cache'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Profissional'
+        '429':
+          $ref: '#/components/responses/MuitasRequisicoes'
+    post:
+      tags: [Profissionais]
+      summary: Cadastrar profissional
+      description: Restrito a `ADMIN`. Invalida o cache da lista de profissionais.
+      operationId: criarProfissional
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CriarProfissional'
+      responses:
+        '201':
+          description: Profissional criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profissional'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+
+  /profissionais/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Profissionais]
+      summary: Buscar profissional
+      description: Consulta pública, servida por cache-aside (TTL padrão de 300 s).
+      operationId: buscarProfissional
+      security: []
+      responses:
+        '200':
+          description: Profissional
+          headers:
+            X-Cache:
+              $ref: '#/components/headers/X-Cache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profissional'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+    patch:
+      tags: [Profissionais]
+      summary: Atualizar profissional
+      description: |
+        Restrito a `ADMIN`. Invalida o cache do profissional, da lista e de toda a
+        disponibilidade já calculada para ele.
+      operationId: atualizarProfissional
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AtualizarProfissional'
+      responses:
+        '200':
+          description: Profissional atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profissional'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+    delete:
+      tags: [Profissionais]
+      summary: Desativar profissional
+      description: Restrito a `ADMIN`. Desativação lógica; o histórico de agendamentos é preservado.
+      operationId: desativarProfissional
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Profissional desativado
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+
+  /profissionais/{id}/horarios:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Profissionais]
+      summary: Redefinir a grade semanal de atendimento
+      description: Restrito a `ADMIN`. Substitui a grade inteira e invalida a disponibilidade em cache.
+      operationId: definirHorarios
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DefinirHorarios'
+      responses:
+        '200':
+          description: Grade redefinida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profissional'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+
+  /profissionais/{id}/disponibilidade:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Agendamentos]
+      summary: Horários livres do profissional em um dia
+      description: |
+        Consulta pública e a mais frequente do sistema, servida por cache-aside (TTL padrão de
+        60 s). A chave do dia é invalidada quando um agendamento daquele profissional é criado,
+        cancelado ou remarcado.
+      operationId: consultarDisponibilidade
+      security: []
+      parameters:
+        - name: data
+          in: query
+          required: true
+          description: Dia consultado, no fuso da clínica. Entre hoje e os próximos 90 dias.
+          schema:
+            type: string
+            format: date
+            example: '2026-12-03'
+      responses:
+        '200':
+          description: Horários livres
+          headers:
+            X-Cache:
+              $ref: '#/components/headers/X-Cache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Disponibilidade'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+
+  /agendamentos:
+    post:
+      tags: [Agendamentos]
+      summary: Criar agendamento
+      description: |
+        O paciente agenda para si. O `ADMIN` agenda em nome de um paciente e informa `pacienteId`.
+        O início precisa coincidir com um horário livre da grade. Publica `agendamento.criado`.
+      operationId: criarAgendamento
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CriarAgendamento'
+      responses:
+        '201':
+          description: Agendamento criado com status `PENDENTE`
+          headers:
+            Location:
+              description: URL do agendamento criado
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+    get:
+      tags: [Agendamentos]
+      summary: Listar agendamentos
+      description: O paciente recebe só os próprios agendamentos. O `ADMIN` recebe todos.
+      operationId: listarAgendamentos
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/StatusAgendamento'
+        - name: profissionalId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: data
+          in: query
+          description: Dia do agendamento, no fuso da clínica.
+          schema:
+            type: string
+            format: date
+        - name: pagina
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limite
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Página de agendamentos, ordenada pelo início
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaDeAgendamentos'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+
+  /agendamentos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Agendamentos]
+      summary: Buscar agendamento
+      description: O paciente só alcança os próprios agendamentos; para os demais a resposta é 404.
+      operationId: buscarAgendamento
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Agendamento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+
+  /agendamentos/{id}/confirmar:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Agendamentos]
+      summary: Confirmar agendamento
+      description: Restrito a `ADMIN`. Só agendamento `PENDENTE`. Publica `agendamento.confirmado`.
+      operationId: confirmarAgendamento
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Agendamento confirmado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+
+  /agendamentos/{id}/concluir:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Agendamentos]
+      summary: Concluir agendamento
+      description: |
+        Restrito a `ADMIN`. Só agendamento `CONFIRMADO` e depois do horário de início.
+        Publica `agendamento.concluido`.
+      operationId: concluirAgendamento
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Agendamento concluído
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '403':
+          $ref: '#/components/responses/AcessoNegado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+
+  /agendamentos/{id}/cancelar:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Agendamentos]
+      summary: Cancelar agendamento
+      description: |
+        Paciente dono do agendamento ou `ADMIN`. O paciente precisa de 120 minutos de
+        antecedência. Libera o horário (invalida o cache do dia) e publica `agendamento.cancelado`.
+      operationId: cancelarAgendamento
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelarAgendamento'
+      responses:
+        '200':
+          description: Agendamento cancelado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+
+  /agendamentos/{id}/remarcar:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Agendamentos]
+      summary: Remarcar agendamento
+      description: |
+        Paciente dono do agendamento ou `ADMIN`. O novo início precisa ser um horário livre da
+        grade. O status volta para `PENDENTE`. Invalida o cache do dia antigo e do dia novo e
+        publica `agendamento.remarcado`.
+      operationId: remarcarAgendamento
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemarcarAgendamento'
+      responses:
+        '200':
+          description: Agendamento remarcado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agendamento'
+        '400':
+          $ref: '#/components/responses/Validacao'
+        '401':
+          $ref: '#/components/responses/NaoAutenticado'
+        '404':
+          $ref: '#/components/responses/NaoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflito'
+        '422':
+          $ref: '#/components/responses/RegraDeNegocio'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  headers:
+    X-Cache:
+      description: Origem do dado. `HIT` Redis, `MISS` banco com gravação no cache, `BYPASS` banco com o Redis indisponível.
+      schema:
+        type: string
+        enum: [HIT, MISS, BYPASS]
+
+  responses:
+    Validacao:
+      description: Entrada inválida. `detalhes` lista cada campo com problema.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro:
+              codigo: VALIDACAO
+              mensagem: Dados inválidos.
+              detalhes:
+                - campo: email
+                  mensagem: E-mail inválido.
+              requestId: 2f6c359a91f84db839e3c088e666bc0a
+    NaoAutenticado:
+      description: Token ausente, inválido ou expirado, ou credenciais incorretas
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+    AcessoNegado:
+      description: O papel do usuário não permite a operação
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+    NaoEncontrado:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+    Conflito:
+      description: Conflito com o estado atual (horário já ocupado, registro duplicado ou alteração concorrente)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro:
+              codigo: CONFLITO
+              mensagem: 'Horário indisponível: o profissional já tem um agendamento ativo neste período.'
+              requestId: e9fbbbc7ece2b52d490d664f76a5631f
+    RegraDeNegocio:
+      description: A requisição é válida, mas viola uma regra do domínio
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+    MuitasRequisicoes:
+      description: Limite de requisições excedido (resposta gerada pelo Nginx)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+
+  schemas:
+    Erro:
+      type: object
+      required: [erro]
+      properties:
+        erro:
+          type: object
+          required: [codigo, mensagem, requestId]
+          properties:
+            codigo:
+              type: string
+              description: Código estável, próprio para tratamento pelo cliente.
+              enum:
+                - VALIDACAO
+                - JSON_INVALIDO
+                - CORPO_MUITO_GRANDE
+                - NAO_AUTENTICADO
+                - ACESSO_NEGADO
+                - NAO_ENCONTRADO
+                - CONFLITO
+                - REGRA_DE_NEGOCIO
+                - MUITAS_REQUISICOES
+                - SERVICO_INDISPONIVEL
+                - ERRO_INTERNO
+            mensagem:
+              type: string
+            detalhes:
+              type: array
+              items:
+                type: object
+                properties:
+                  campo:
+                    type: string
+                  mensagem:
+                    type: string
+            requestId:
+              type: string
+              description: Id para localizar a requisição nos logs.
+
+    Saude:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        versao:
+          type: string
+          example: 0.1.0
+        uptimeSegundos:
+          type: integer
+
+    Prontidao:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, degradado, indisponivel]
+        versao:
+          type: string
+        dependencias:
+          type: object
+          properties:
+            postgres:
+              type: string
+              enum: [ok, indisponivel]
+            redis:
+              type: string
+              enum: [ok, indisponivel]
+
+    Papel:
+      type: string
+      enum: [ADMIN, PACIENTE]
+
+    Usuario:
+      type: object
+      required: [id, nome, email, papel, criadoEm]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nome:
+          type: string
+        email:
+          type: string
+          format: email
+        papel:
+          $ref: '#/components/schemas/Papel'
+        telefone:
+          type: string
+          nullable: true
+        criadoEm:
+          type: string
+          format: date-time
+
+    RegistrarEntrada:
+      type: object
+      required: [nome, email, senha]
+      properties:
+        nome:
+          type: string
+          minLength: 3
+          maxLength: 120
+          example: Ana Souza
+        email:
+          type: string
+          format: email
+          example: ana@exemplo.com
+        senha:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+        telefone:
+          type: string
+          pattern: '^\+?\d{10,13}$'
+          example: '44999990000'
+
+    LoginEntrada:
+      type: object
+      required: [email, senha]
+      properties:
+        email:
+          type: string
+          format: email
+        senha:
+          type: string
+          format: password
+
+    LoginSaida:
+      type: object
+      required: [token, tipo, expiraEmSegundos, usuario]
+      properties:
+        token:
+          type: string
+        tipo:
+          type: string
+          enum: [Bearer]
+        expiraEmSegundos:
+          type: integer
+          example: 7200
+        usuario:
+          $ref: '#/components/schemas/Usuario'
+
+    Horario:
+      type: object
+      required: [diaSemana, horaInicio, horaFim]
+      description: Uma faixa da grade semanal, no fuso da clínica.
+      properties:
+        diaSemana:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: ISO 8601. 1 = segunda-feira, 7 = domingo.
+        horaInicio:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          example: '08:00'
+        horaFim:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          example: '12:00'
+
+    Profissional:
+      type: object
+      required: [id, nome, especialidade, registroProfissional, duracaoConsultaMin, ativo, horarios]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nome:
+          type: string
+        especialidade:
+          type: string
+        registroProfissional:
+          type: string
+        duracaoConsultaMin:
+          type: integer
+        ativo:
+          type: boolean
+        horarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Horario'
+
+    CriarProfissional:
+      type: object
+      required: [nome, especialidade, registroProfissional, duracaoConsultaMin]
+      properties:
+        nome:
+          type: string
+          minLength: 3
+          maxLength: 120
+        especialidade:
+          type: string
+          minLength: 2
+          maxLength: 60
+        registroProfissional:
+          type: string
+          minLength: 3
+          maxLength: 30
+          description: Registro no conselho (CRM, CRP...). Único.
+        duracaoConsultaMin:
+          type: integer
+          minimum: 10
+          maximum: 240
+          multipleOf: 5
+        horarios:
+          type: array
+          maxItems: 28
+          description: Faixas do mesmo dia não podem se sobrepor.
+          items:
+            $ref: '#/components/schemas/Horario'
+
+    AtualizarProfissional:
+      type: object
+      minProperties: 1
+      properties:
+        nome:
+          type: string
+          minLength: 3
+          maxLength: 120
+        especialidade:
+          type: string
+          minLength: 2
+          maxLength: 60
+        duracaoConsultaMin:
+          type: integer
+          minimum: 10
+          maximum: 240
+          multipleOf: 5
+        ativo:
+          type: boolean
+
+    DefinirHorarios:
+      type: object
+      required: [horarios]
+      properties:
+        horarios:
+          type: array
+          maxItems: 28
+          items:
+            $ref: '#/components/schemas/Horario'
+
+    Disponibilidade:
+      type: object
+      required: [profissionalId, data, fusoHorario, duracaoConsultaMin, horariosLivres]
+      properties:
+        profissionalId:
+          type: string
+          format: uuid
+        data:
+          type: string
+          format: date
+        fusoHorario:
+          type: string
+          example: America/Sao_Paulo
+        duracaoConsultaMin:
+          type: integer
+        horariosLivres:
+          type: array
+          items:
+            type: object
+            required: [inicio, fim]
+            properties:
+              inicio:
+                type: string
+                format: date-time
+              fim:
+                type: string
+                format: date-time
+
+    StatusAgendamento:
+      type: string
+      enum: [PENDENTE, CONFIRMADO, CANCELADO, CONCLUIDO]
+
+    Agendamento:
+      type: object
+      required: [id, profissional, paciente, inicio, fim, status, criadoEm, atualizadoEm]
+      properties:
+        id:
+          type: string
+          format: uuid
+        profissional:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            nome:
+              type: string
+            especialidade:
+              type: string
+        paciente:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            nome:
+              type: string
+        inicio:
+          type: string
+          format: date-time
+        fim:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/StatusAgendamento'
+        observacao:
+          type: string
+          nullable: true
+        motivoCancelamento:
+          type: string
+          nullable: true
+        criadoEm:
+          type: string
+          format: date-time
+        atualizadoEm:
+          type: string
+          format: date-time
+
+    CriarAgendamento:
+      type: object
+      required: [profissionalId, inicio]
+      properties:
+        profissionalId:
+          type: string
+          format: uuid
+        inicio:
+          type: string
+          format: date-time
+          description: Data e hora ISO 8601 com fuso. Deve ser um horário retornado pela disponibilidade.
+          example: '2026-12-03T09:00:00-03:00'
+        observacao:
+          type: string
+          maxLength: 500
+        pacienteId:
+          type: string
+          format: uuid
+          description: Obrigatório quando quem agenda é `ADMIN`.
+
+    RemarcarAgendamento:
+      type: object
+      required: [inicio]
+      properties:
+        inicio:
+          type: string
+          format: date-time
+          example: '2026-12-04T09:00:00-03:00'
+
+    CancelarAgendamento:
+      type: object
+      properties:
+        motivo:
+          type: string
+          minLength: 3
+          maxLength: 300
+
+    PaginaDeAgendamentos:
+      type: object
+      required: [itens, pagina, limite, total]
+      properties:
+        itens:
+          type: array
+          items:
+            $ref: '#/components/schemas/Agendamento'
+        pagina:
+          type: integer
+        limite:
+          type: integer
+        total:
+          type: integer
