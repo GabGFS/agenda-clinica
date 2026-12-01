@@ -3,8 +3,10 @@
 Como o trabalho do projeto é organizado no Jira e como carregar nele o
 [Product Backlog](../product-backlog.md).
 
-**Situação:** o backlog está pronto para importação. O board ainda não foi criado no Jira; os
-passos estão em [Como carregar o backlog](#como-carregar-o-backlog).
+**Situação:** o board existe no Jira (espaço Agenda Clínica, chave `AC`, quadro Kanban) com os 50
+itens do backlog importados do CSV, cada um ligado ao seu épico, com etiquetas, prioridade e
+responsável. As versões ainda não foram cadastradas no Jira: a coluna `Fix Version` ficou fora da
+importação, e a versão de cada item está no [Product Backlog](../product-backlog.md) e no CSV.
 
 O arquivo [`backlog-jira.csv`](backlog-jira.csv) contém os 50 itens do backlog, prontos para
 importação: 7 épicos, 20 histórias, 20 tarefas e 3 bugs, com descrição, critérios de aceite,
@@ -16,8 +18,8 @@ prioridade, pontos, versão, status e ligação com o épico.
 |---|---|
 | Tipo de projeto | Software, modelo Kanban |
 | Nome e chave | Agenda Clínica, chave `AC` |
-| Colunas do quadro | Backlog, A fazer, Em andamento, Em revisão, Concluído |
-| Limites de trabalho em andamento | A fazer: 5. Em andamento: 2. Em revisão: 2 |
+| Colunas do quadro | Backlog, Em desenvolvimento, Em revisão, Concluído |
+| Limites de trabalho em andamento | Em desenvolvimento: 2. Em revisão: 2 |
 | Tipos de item | Epic, História, Tarefa e Bug |
 | Versões | `0.1.0`, `0.2.0`, `0.3.0` e `1.0.0`, conforme o [plano de versões](../versionamento.md#plano-de-versões) |
 
@@ -86,8 +88,8 @@ Depois de importar:
 | Momento | O que fazer no Jira |
 |---|---|
 | Surgiu uma necessidade | Criar o item no Backlog, com tipo, descrição e épico |
-| Abrir uma versão | Priorizar o Backlog e mover para "A fazer" os itens que cabem na versão |
-| Começar um item | Assumir como responsável e mover para "Em andamento", respeitando o limite da coluna |
+| Abrir uma versão | Priorizar o Backlog, deixando no topo os itens que cabem na versão |
+| Começar um item | Assumir como responsável e mover para "Em desenvolvimento", respeitando o limite da coluna |
 | Durante o trabalho | Citar a chave do item nos commits e no pull request (`AC-21`) |
 | Implementação pronta | Mover para "Em revisão" e verificar os critérios de aceite |
 | Critérios atendidos e pipeline verde | Mover para "Concluído" |
@@ -104,4 +106,4 @@ Depois de importar:
 | Atribuição | Campo "Responsável" de cada item |
 | Atualizações de status ao longo do tempo | Histórico de cada item e diagrama de fluxo cumulativo |
 | Critérios de aceite | Descrição de cada história |
-| Versões parciais | Página de versões, com os itens de cada uma |
+| Versões parciais | Página de versões, com os itens de cada uma (ainda não cadastrada; hoje a versão de cada item está no Product Backlog) |

@@ -12,7 +12,7 @@ Lista priorizada de tudo o que o produto precisa. É a fonte dos itens do board
 | **Critérios de aceite** | Condições verificáveis. A história só é concluída quando todas são atendidas |
 | **Prioridade** | MoSCoW: **Must** (sem isso a versão não sai), **Should** (importante, não bloqueia), **Could** (desejável), **Won't** (fora desta versão) |
 | **Pontos** | Tamanho relativo, na sequência de Fibonacci (1, 2, 3, 5, 8, 13) |
-| **Status** | Backlog, A fazer, Em andamento, Em revisão, Concluído |
+| **Status** | Backlog, Em desenvolvimento, Em revisão, Concluído |
 
 A ordem das tabelas é a ordem de prioridade dentro de cada versão.
 

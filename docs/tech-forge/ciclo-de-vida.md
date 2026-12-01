@@ -113,15 +113,14 @@ sprint acrescentam pouco, e o que importa é terminar um item antes de começar 
 
 | Coluna | Significado | Limite |
 |---|---|---|
-| Backlog | Itens identificados e priorizados | Sem limite |
-| A fazer | Itens prontos para começar, selecionados para a versão atual | 5 |
-| Em andamento | Em desenvolvimento | 2 |
+| Backlog | Itens identificados e priorizados; os do topo são os selecionados para a versão atual | Sem limite |
+| Em desenvolvimento | Item sendo implementado | 2 |
 | Em revisão | Implementado; aguardando a verificação dos critérios de aceite e o pipeline | 2 |
 | Concluído | Atende à definição de pronto | Sem limite |
 
 ### Políticas do fluxo
 
-**Pronto para começar** (um item só entra em "A fazer" quando):
+**Pronto para começar** (um item só sai do Backlog para "Em desenvolvimento" quando):
 
 - está escrito como user story, com papel, necessidade e benefício, ou como tarefa técnica com resultado esperado;
 - tem critérios de aceite verificáveis;
@@ -136,7 +135,7 @@ sprint acrescentam pouco, e o que importa é terminar um item antes de começar 
 
 **Demais regras:**
 
-- o limite de "Em andamento" é respeitado: para começar um item, outro precisa sair;
+- o limite de "Em desenvolvimento" é respeitado: para começar um item, outro precisa sair;
 - item bloqueado recebe a marca de bloqueio e o motivo, e é tratado antes de puxar trabalho novo;
 - bug encontrado em item concluído vira um item do tipo Bug, com prioridade sobre histórias novas.
 
@@ -144,7 +143,7 @@ sprint acrescentam pouco, e o que importa é terminar um item antes de começar 
 
 | Cadência | Quando | O que acontece |
 |---|---|---|
-| Reposição | Ao abrir uma versão | Os itens da versão são priorizados e movidos para "A fazer" |
+| Reposição | Ao abrir uma versão | Os itens da versão são priorizados e levados para o topo do Backlog |
 | Acompanhamento | A cada sessão de trabalho | Atualização do status dos itens no board |
 | Revisão da versão | Ao fechar uma versão | Demonstração com o [roteiro](../../scripts/demo.mjs), conferência dos critérios de aceite, tag e CHANGELOG |
 | Retrospectiva | Ao fechar uma versão | O que manter e o que mudar no processo; revisão dos riscos |
@@ -154,5 +153,5 @@ sprint acrescentam pouco, e o que importa é terminar um item antes de começar 
 | Métrica | O que mostra | Onde obter |
 |---|---|---|
 | Itens concluídos por versão | Capacidade de entrega | Relatório de versões do Jira |
-| Tempo de ciclo | Quanto um item leva de "Em andamento" até "Concluído" | Gráfico de controle do Jira |
+| Tempo de ciclo | Quanto um item leva de "Em desenvolvimento" até "Concluído" | Gráfico de controle do Jira |
 | Itens em andamento | Se o limite está sendo respeitado | Board |

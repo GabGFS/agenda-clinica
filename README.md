@@ -122,7 +122,7 @@ Onde está cada item avaliado.
 
 | Critério | Entrega | Onde está |
 |---|---|---|
-| **Gestão do trabalho e progresso via Jira** | Organização do projeto no Jira e backlog pronto para importar. **O board ainda não foi criado no Jira** | [docs/tech-forge/jira/](docs/tech-forge/jira/README.md) |
+| **Gestão do trabalho e progresso via Jira** | Board Kanban no Jira com os 50 itens do backlog importados e ligados aos épicos. As versões ainda não foram cadastradas no Jira | [docs/tech-forge/jira/](docs/tech-forge/jira/README.md) |
 | **Análise do contexto com Cynefin e escolha da abordagem** | Classificação, justificativa e abordagem híbrida | [docs/tech-forge/cynefin.md](docs/tech-forge/cynefin.md) |
 | **Planejamento e condução do ciclo de vida** | PM Canvas, fases do ciclo de vida, papéis e fluxo Kanban | [docs/tech-forge/ciclo-de-vida.md](docs/tech-forge/ciclo-de-vida.md) |
 | | Product Backlog com user stories e critérios de aceite | [docs/tech-forge/product-backlog.md](docs/tech-forge/product-backlog.md) |
